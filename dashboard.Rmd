@@ -1,0 +1,237 @@
+---
+title: "Informalidad Laboral en Bolivia (EH 2025)"
+output: 
+  flexdashboard::flex_dashboard:
+    orientation: columns
+    vertical_layout: fill
+    theme: cosmo
+    source_code: embed
+knit: (function(inputFile, encoding) {
+  dir.create("docs", showWarnings = FALSE);
+  rmarkdown::render(inputFile, encoding = encoding, output_file = "docs/index.html")
+  })
+---
+
+```{r setup, include=FALSE}
+library(flexdashboard)
+library(dplyr)
+library(plotly)
+library(rpart)
+library(rpart.plot)
+library(knitr)
+
+datos <- readRDS("data/clean/eh2025_ocupados.rds")
+res   <- readRDS("data/clean/resultados_modelos.rds")
+
+tasa_inf <- round(mean(datos$informalidad == "Informal") * 100, 1)
+n_ocup   <- format(nrow(datos), big.mark = ".", decimal.mark = ",")
+auc_rf   <- res$tabla_metricas$AUC_ROC[res$tabla_metricas$Modelo == "Random Forest (300 árboles)"]
+```
+
+Panorama Sociodemográfico {data-icon="fa-chart-pie"}
+=======================================================================
+
+Column {data-width=260}
+-----------------------------------------------------------------------
+
+### Población Ocupada Analizada (EH 2025)
+
+```{r}
+valueBox(n_ocup, icon = "fa-users", color = "primary")
+```
+
+### Tasa de Informalidad Laboral
+
+```{r}
+valueBox(paste0(tasa_inf, "%"), icon = "fa-exclamation-triangle", color = "warning")
+```
+
+### Capacidad Predictiva Random Forest (AUC-ROC)
+
+```{r}
+valueBox(auc_rf, icon = "fa-brain", color = "success")
+```
+
+### Síntesis Ejecutiva (CRISP-DM)
+
+* **Fuente:** Encuesta de Hogares 2025 (INE Bolivia), módulo de Personas ($n = 19.769$ ocupados).
+* **Definición:** Trabajadores ocupados sin afiliación o aporte vigente a la Gestora Pública de Seguridad Social.
+* **Brecha educativa:** La informalidad cae del **98,4%** en personas sin instrucción al **53,9%** en educación superior.
+* **Brecha territorial:** El área rural concentra una informalidad superior al **94%**, frente al **79%** en áreas urbanas.
+
+Column {data-width=370}
+-----------------------------------------------------------------------
+
+### Tasa de Informalidad por Departamento (%)
+
+```{r}
+df_depto <- datos %>%
+  group_by(depto) %>%
+  summarise(
+    Total = n(),
+    Informal = round(mean(informalidad == "Informal") * 100, 1),
+    Formal = round(mean(informalidad == "Formal") * 100, 1),
+    .groups = "drop"
+  ) %>%
+  arrange(Informal)
+
+plot_ly(df_depto, x = ~Informal, y = ~reorder(depto, Informal), type = "bar",
+        orientation = "h", marker = list(color = "#e67e22"),
+        text = ~paste0(Informal, "%"), textposition = "outside",
+        hovertemplate = "<b>%{y}</b><br>Informalidad: %{x}%<br>Muestra: %{customdata} ocupados<extra></extra>",
+        customdata = ~Total) %>%
+  layout(xaxis = list(title = "% Empleo Informal", range = c(0, 105)),
+         yaxis = list(title = ""), margin = list(l = 90))
+```
+
+Column {data-width=370}
+-----------------------------------------------------------------------
+
+### Informalidad según Nivel Educativo y Área Geográfica
+
+```{r}
+df_edu <- datos %>%
+  group_by(nivel_educativo, area) %>%
+  summarise(Informal = round(mean(informalidad == "Informal") * 100, 1), .groups = "drop")
+
+plot_ly(df_edu, x = ~nivel_educativo, y = ~Informal, color = ~area,
+        colors = c("#2980b9", "#d35400"), type = "bar",
+        text = ~paste0(Informal, "%"), textposition = "auto") %>%
+  layout(barmode = "group",
+         xaxis = list(title = "Nivel Educativo Aprobado"),
+         yaxis = list(title = "% Empleo Informal", range = c(0, 108)),
+         legend = list(title = list(text = "Área")))
+```
+
+### Distribución por Grupo Etario y Condición Laboral
+
+```{r}
+df_edad <- datos %>%
+  group_by(grupo_edad, informalidad) %>%
+  summarise(Conteo = n(), .groups = "drop")
+
+plot_ly(df_edad, x = ~grupo_edad, y = ~Conteo, color = ~informalidad,
+        colors = c("#e74c3c", "#27ae60"), type = "bar") %>%
+  layout(barmode = "stack",
+         xaxis = list(title = "Grupo de Edad"),
+         yaxis = list(title = "Número de Ocupados"),
+         legend = list(title = list(text = "Condición")))
+```
+
+Estructura Laboral e Ingresos {data-icon="fa-briefcase"}
+=======================================================================
+
+Column {data-width=500}
+-----------------------------------------------------------------------
+
+### Composición Formal vs. Informal por Sector Económico
+
+```{r}
+df_sec <- datos %>%
+  group_by(sector_economico) %>%
+  summarise(
+    Informal = round(mean(informalidad == "Informal") * 100, 1),
+    Formal   = round(mean(informalidad == "Formal") * 100, 1),
+    .groups = "drop"
+  ) %>%
+  arrange(Informal)
+
+plot_ly(df_sec, y = ~reorder(sector_economico, Informal)) %>%
+  add_bars(x = ~Informal, name = "Informal (%)", marker = list(color = "#e74c3c")) %>%
+  add_bars(x = ~Formal, name = "Formal (%)", marker = list(color = "#27ae60")) %>%
+  layout(barmode = "stack",
+         xaxis = list(title = "Porcentaje (%)"),
+         yaxis = list(title = ""),
+         margin = list(l = 180))
+```
+
+### Informalidad según Categoría Ocupacional (%)
+
+```{r}
+df_cat <- datos %>%
+  group_by(categoria_ocup) %>%
+  summarise(Informal = round(mean(informalidad == "Informal") * 100, 1), .groups = "drop") %>%
+  arrange(Informal)
+
+plot_ly(df_cat, x = ~Informal, y = ~reorder(categoria_ocup, Informal),
+        type = "bar", orientation = "h", marker = list(color = "#8e44ad"),
+        text = ~paste0(Informal, "%"), textposition = "outside") %>%
+  layout(xaxis = list(title = "% Empleo Informal", range = c(0, 112)),
+         yaxis = list(title = ""), margin = list(l = 180))
+```
+
+Column {data-width=500}
+-----------------------------------------------------------------------
+
+### Brecha de Ingreso Laboral Mensual (Bs) por Sector y Condición
+
+```{r}
+df_ing <- datos %>%
+  filter(!is.na(ingreso_laboral), ingreso_laboral > 0, ingreso_laboral < 25000) %>%
+  group_by(sector_economico, informalidad) %>%
+  summarise(Mediana_Bs = round(median(ingreso_laboral), 0), .groups = "drop")
+
+plot_ly(df_ing, x = ~sector_economico, y = ~Mediana_Bs, color = ~informalidad,
+        colors = c("#e74c3c", "#27ae60"), type = "bar") %>%
+  layout(barmode = "group",
+         xaxis = list(title = "", tickangle = -25),
+         yaxis = list(title = "Ingreso Mediano (Bs/mes)"),
+         margin = list(b = 110))
+```
+
+### Horas Semanales Trabajadas según Condición Laboral
+
+```{r}
+plot_ly(datos, x = ~informalidad, y = ~horas_semana, color = ~informalidad,
+        colors = c("#e74c3c", "#27ae60"), type = "box") %>%
+  layout(xaxis = list(title = "Condición Laboral"),
+         yaxis = list(title = "Horas Trabajadas / Semana", range = c(0, 90)),
+         showlegend = FALSE)
+```
+
+Modelos Predictivos (CRISP-DM) {data-icon="fa-project-diagram"}
+=======================================================================
+
+Column {data-width=480}
+-----------------------------------------------------------------------
+
+### Importancia Relativa de Predictores (Random Forest)
+
+```{r}
+imp <- res$importancia_df %>% arrange(Importancia_Relativa)
+
+plot_ly(imp, x = ~Importancia_Relativa, y = ~reorder(Variable, Importancia_Relativa),
+        type = "bar", orientation = "h", marker = list(color = "#16a085"),
+        text = ~paste0(Importancia_Relativa, "%"), textposition = "outside") %>%
+  layout(xaxis = list(title = "Importancia Relativa (% respecto al predictor líder)", range = c(0, 115)),
+         yaxis = list(title = ""), margin = list(l = 130))
+```
+
+### Validación en Conjunto de Prueba (30% no visto, n = 5.932)
+
+```{r}
+kable(
+  res$tabla_metricas,
+  col.names = c("Modelo", "Exact. (%)", "Sensib. (%)", "Especif. (%)", "Balanc. (%)", "F1 (%)", "AUC"),
+  align = "lcccccc"
+)
+```
+
+Column {data-width=520}
+-----------------------------------------------------------------------
+
+### Reglas de Clasificación: Árbol de Decisión (CART)
+
+```{r, fig.width=8, fig.height=5.5}
+rpart.plot(
+  res$modelo_arbol,
+  type = 4,
+  extra = 104,
+  box.palette = list("#f5b7b1", "#a9dfbf"),
+  branch.lty = 3,
+  shadow.col = "gray85",
+  nn = TRUE,
+  cex = 0.72,
+  main = "Árbol de Decisión de Informalidad Laboral (EH 2025)"
+)
+```
