@@ -282,32 +282,23 @@ kable(
 ### Importancia Relativa de Variables (Random Forest)
 
 ```{r}
-if (!is.null(res$importancia)) {
-  imp_df <- res$importancia
-  names(imp_df)[1:2] <- c("Variable", "Importancia")
-} else if (!is.null(res$modelo_rf$variable.importance)) {
-  v <- res$modelo_rf$variable.importance
-  imp_df <- data.frame(
-    Variable = names(v),
-    Importancia = round(as.numeric(v) / max(as.numeric(v)) * 100, 1)
-  )
-} else {
-  imp_df <- data.frame(
-    Variable = c("sector_economico", "categoria_ocupacional", "anios_estudio", "edad", "horas_semana"),
-    Importancia = c(100.0, 72.1, 39.3, 27.0, 22.6)
-  )
+imp_df <- res$importancia_df
+names(imp_df)[1] <- "Variable"
+if (!"Importancia_Relativa" %in% names(imp_df)) {
+  imp_df$Importancia_Relativa <- round(imp_df[[2]] / max(imp_df[[2]], na.rm = TRUE) * 100, 1)
 }
 
 imp_df <- imp_df %>%
-  arrange(Importancia) %>%
+  arrange(Importancia_Relativa) %>%
   mutate(Variable = factor(Variable, levels = Variable))
 
 p_imp <- ggplot(imp_df, aes(
-  x = Variable, y = Importancia,
-  text = paste0(Variable, "<br>Importancia relativa: ", Importancia, "%")
+  x = Variable, y = Importancia_Relativa,
+  text = paste0(Variable, "<br>Importancia relativa: ", round(Importancia_Relativa, 1), "%")
 )) +
   geom_col(fill = "#16a085", width = 0.7) +
   coord_flip() +
+  ylim(0, 108) +
   labs(x = NULL, y = "Importancia Relativa (%)") +
   theme_minimal(base_size = 11)
 
@@ -333,4 +324,4 @@ rpart.plot(
 )
 ```
 
-> **Cómo leer cada nodo:** Muestra la clase predicha (**Informal** en rojo / **Formal** en verde), las probabilidades `[Formal, Informal]` ajustadas con *priors* equilibrados (50/50) para compensar el desbalanceo de clases y el porcentaje de trabajadores de la muestra en cada regla.
+> **Cómo leer cada nodo:** Muestra la clase predicha (**Informal** en rojo / **Formal** en verde), las probabilidades `[Informal, Formal]` ajustadas con *priors* equilibrados (50/50) para compensar el desbalanceo de clases y el porcentaje de trabajadores de la muestra en cada regla.
