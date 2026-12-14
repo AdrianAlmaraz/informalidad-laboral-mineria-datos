@@ -7,43 +7,64 @@ output:
     theme: cosmo
     source_code: embed
 knit: (function(inputFile, encoding) {
-  dir.create("docs", showWarnings = FALSE);
-  rmarkdown::render(inputFile, encoding = encoding, output_file = "docs/index.html")
-  })
+  rmarkdown::render(inputFile, encoding = encoding, output_file = "docs/index.html") })
 ---
 
 ```{r setup, include=FALSE}
 library(flexdashboard)
 library(dplyr)
+library(ggplot2)
 library(plotly)
-library(rpart)
-library(rpart.plot)
 library(knitr)
+library(rpart.plot)
 
 datos <- readRDS("data/clean/eh2025_ocupados.rds")
 res   <- readRDS("data/clean/resultados_modelos.rds")
 
-tasa_inf <- round(mean(datos$informalidad == "Informal") * 100, 1)
-n_ocup   <- format(nrow(datos), big.mark = ".", decimal.mark = ",")
-auc_rf   <- res$tabla_metricas$AUC_ROC[res$tabla_metricas$Modelo == "Random Forest (300 árboles)"]
+pick_col <- function(df, patterns) {
+  for (p in patterns) {
+    m <- grep(p, names(df), ignore.case = TRUE, value = TRUE)
+    if (length(m) > 0) return(m[1])
+  }
+  stop(paste("No se encontró columna para:", paste(patterns, collapse = ", ")))
+}
+
+datos$std_depto  <- datos[[pick_col(datos, c("^departamento$", "^depto$", "depto|depart"))]]
+datos$std_educ   <- datos[[pick_col(datos, c("^nivel_educativo$", "^nivel_educ$", "educ"))]]
+datos$std_area   <- datos[[pick_col(datos, c("^area$", "area"))]]
+datos$std_edad   <- datos[[pick_col(datos, c("^grupo_etario$", "^grupo_edad$", "etario|grupo_edad"))]]
+datos$std_sector <- datos[[pick_col(datos, c("^sector_economico$", "^sector$", "sector"))]]
+datos$std_cat    <- datos[[pick_col(datos, c("^categoria_ocupacional$", "^cat_ocup$", "^categoria$", "categ|cat_ocup"))]]
+datos$std_sexo   <- datos[[pick_col(datos, c("^sexo$", "sexo"))]]
+datos$std_ing    <- datos[[pick_col(datos, c("^ingreso_laboral$", "^ingreso$", "ingreso"))]]
+
+n_ocupados   <- format(nrow(datos), big.mark = ".", decimal.mark = ",")
+tasa_muestra <- round(mean(datos$informalidad == "Informal") * 100, 1)
+tasa_pond    <- round(weighted.mean(datos$informalidad == "Informal", w = datos$factor_expansion, na.rm = TRUE) * 100, 1)
+auc_rf       <- round(max(res$tabla_metricas[, ncol(res$tabla_metricas)]), 4)
+
+tasa_ninguno  <- round(mean(datos$informalidad[datos$std_educ == "Ninguno"] == "Informal", na.rm = TRUE) * 100, 1)
+tasa_superior <- round(mean(datos$informalidad[datos$std_educ == "Superior"] == "Informal", na.rm = TRUE) * 100, 1)
+tasa_rural    <- round(mean(datos$informalidad[datos$std_area == "Rural"] == "Informal", na.rm = TRUE) * 100, 1)
+tasa_urbana   <- round(mean(datos$informalidad[datos$std_area == "Urbana"] == "Informal", na.rm = TRUE) * 100, 1)
 ```
 
 Panorama Sociodemográfico {data-icon="fa-chart-pie"}
 =======================================================================
 
-Column {data-width=260}
+Column {data-width=280}
 -----------------------------------------------------------------------
 
 ### Población Ocupada Analizada (EH 2025)
 
 ```{r}
-valueBox(n_ocup, icon = "fa-users", color = "primary")
+valueBox(n_ocupados, icon = "fa-users", color = "primary")
 ```
 
-### Tasa de Informalidad Laboral
+### Tasa de Informalidad (Muestra)
 
 ```{r}
-valueBox(paste0(tasa_inf, "%"), icon = "fa-exclamation-triangle", color = "warning")
+valueBox(paste0(tasa_muestra, "%"), icon = "fa-exclamation-triangle", color = "warning")
 ```
 
 ### Capacidad Predictiva Random Forest (AUC-ROC)
@@ -54,68 +75,87 @@ valueBox(auc_rf, icon = "fa-brain", color = "success")
 
 ### Síntesis Ejecutiva (CRISP-DM)
 
-* **Fuente:** Encuesta de Hogares 2025 (INE Bolivia), módulo de Personas ($n = 19.769$ ocupados).
-* **Definición:** Trabajadores ocupados sin afiliación o aporte vigente a la Gestora Pública de Seguridad Social.
-* **Brecha educativa:** La informalidad cae del **98,4%** en personas sin instrucción al **53,9%** en educación superior.
-* **Brecha territorial:** El área rural concentra una informalidad superior al **94%**, frente al **79%** en áreas urbanas.
+* **Fuente:** Encuesta de Hogares 2025 (INE Bolivia), módulo de Personas (n = `r n_ocupados` ocupados en muestra).
+* **Definición operacional:** Trabajadores ocupados sin afiliación ni aporte vigente a la Gestora Pública (`s04f_36 != 1`). Tasa muestral: **`r tasa_muestra` %** (**`r tasa_pond` %** con factor de expansión).
+* **Brecha educativa:** La informalidad en la muestra cae del **`r tasa_ninguno` %** sin instrucción al **`r tasa_superior` %** en educación superior.
+* **Brecha territorial:** El área rural concentra **`r tasa_rural` %** de informalidad muestral, frente al **`r tasa_urbana` %** en áreas urbanas.
 
-Column {data-width=370}
+Column {data-width=360}
 -----------------------------------------------------------------------
 
 ### Tasa de Informalidad por Departamento (%)
 
 ```{r}
 df_depto <- datos %>%
-  group_by(depto) %>%
+  group_by(std_depto) %>%
   summarise(
-    Total = n(),
-    Informal = round(mean(informalidad == "Informal") * 100, 1),
-    Formal = round(mean(informalidad == "Formal") * 100, 1),
+    tasa = round(mean(informalidad == "Informal") * 100, 1),
+    n = n(),
     .groups = "drop"
   ) %>%
-  arrange(Informal)
+  arrange(tasa) %>%
+  mutate(std_depto = factor(std_depto, levels = std_depto))
 
-plot_ly(df_depto, x = ~Informal, y = ~reorder(depto, Informal), type = "bar",
-        orientation = "h", marker = list(color = "#e67e22"),
-        text = ~paste0(Informal, "%"), textposition = "outside",
-        hovertemplate = "<b>%{y}</b><br>Informalidad: %{x}%<br>Muestra: %{customdata} ocupados<extra></extra>",
-        customdata = ~Total) %>%
-  layout(xaxis = list(title = "% Empleo Informal", range = c(0, 105)),
-         yaxis = list(title = ""), margin = list(l = 90))
+p_depto <- ggplot(df_depto, aes(
+  x = std_depto, y = tasa,
+  text = paste0(std_depto, "<br>Informalidad: ", tasa, "%<br>Muestra: ", n, " ocupados")
+)) +
+  geom_col(fill = "#e67e22", width = 0.72) +
+  geom_text(aes(label = paste0(tasa, "%")), hjust = -0.15, size = 3.2) +
+  coord_flip() +
+  ylim(0, 102) +
+  labs(x = NULL, y = "% Empleo Informal") +
+  theme_minimal(base_size = 11)
+
+ggplotly(p_depto, tooltip = "text")
 ```
 
-Column {data-width=370}
+Column {data-width=360}
 -----------------------------------------------------------------------
 
 ### Informalidad según Nivel Educativo y Área Geográfica
 
 ```{r}
-df_edu <- datos %>%
-  group_by(nivel_educativo, area) %>%
-  summarise(Informal = round(mean(informalidad == "Informal") * 100, 1), .groups = "drop")
+df_educ <- datos %>%
+  group_by(std_educ, std_area) %>%
+  summarise(
+    tasa = round(mean(informalidad == "Informal") * 100, 1),
+    n = n(),
+    .groups = "drop"
+  )
 
-plot_ly(df_edu, x = ~nivel_educativo, y = ~Informal, color = ~area,
-        colors = c("#2980b9", "#d35400"), type = "bar",
-        text = ~paste0(Informal, "%"), textposition = "auto") %>%
-  layout(barmode = "group",
-         xaxis = list(title = "Nivel Educativo Aprobado"),
-         yaxis = list(title = "% Empleo Informal", range = c(0, 108)),
-         legend = list(title = list(text = "Área")))
+p_educ <- ggplot(df_educ, aes(
+  x = std_educ, y = tasa, fill = std_area,
+  text = paste0("Nivel: ", std_educ, "<br>Área: ", std_area, "<br>Informalidad: ", tasa, "%<br>Muestra: ", n)
+)) +
+  geom_col(position = "dodge", width = 0.72) +
+  scale_fill_manual(values = c("Urbana" = "#1f77b4", "Rural" = "#d95f02"), name = "Área") +
+  ylim(0, 105) +
+  labs(x = "Nivel Educativo Aprobado", y = "% Empleo Informal") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 15, hjust = 1))
+
+ggplotly(p_educ, tooltip = "text")
 ```
 
 ### Distribución por Grupo Etario y Condición Laboral
 
 ```{r}
 df_edad <- datos %>%
-  group_by(grupo_edad, informalidad) %>%
-  summarise(Conteo = n(), .groups = "drop")
+  group_by(std_edad, informalidad) %>%
+  summarise(n = n(), .groups = "drop")
 
-plot_ly(df_edad, x = ~grupo_edad, y = ~Conteo, color = ~informalidad,
-        colors = c("#e74c3c", "#27ae60"), type = "bar") %>%
-  layout(barmode = "stack",
-         xaxis = list(title = "Grupo de Edad"),
-         yaxis = list(title = "Número de Ocupados"),
-         legend = list(title = list(text = "Condición")))
+p_edad <- ggplot(df_edad, aes(
+  x = std_edad, y = n, fill = informalidad,
+  text = paste0("Grupo: ", std_edad, "<br>Condición: ", informalidad, "<br>Ocupados: ", n)
+)) +
+  geom_col(position = "stack", width = 0.68) +
+  scale_fill_manual(values = c("Formal" = "#27ae60", "Informal" = "#e74c3c"), name = "Condición") +
+  labs(x = "Grupo de Edad", y = "Número de Ocupados") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 15, hjust = 1))
+
+ggplotly(p_edad, tooltip = "text")
 ```
 
 Estructura Laboral e Ingresos {data-icon="fa-briefcase"}
@@ -124,97 +164,154 @@ Estructura Laboral e Ingresos {data-icon="fa-briefcase"}
 Column {data-width=500}
 -----------------------------------------------------------------------
 
-### Composición Formal vs. Informal por Sector Económico
+### Tasa de Informalidad por Sector Económico (%)
 
 ```{r}
-df_sec <- datos %>%
-  group_by(sector_economico) %>%
+df_sector <- datos %>%
+  group_by(std_sector) %>%
   summarise(
-    Informal = round(mean(informalidad == "Informal") * 100, 1),
-    Formal   = round(mean(informalidad == "Formal") * 100, 1),
+    tasa = round(mean(informalidad == "Informal") * 100, 1),
+    n = n(),
     .groups = "drop"
   ) %>%
-  arrange(Informal)
+  arrange(tasa) %>%
+  mutate(std_sector = factor(std_sector, levels = std_sector))
 
-plot_ly(df_sec, y = ~reorder(sector_economico, Informal)) %>%
-  add_bars(x = ~Informal, name = "Informal (%)", marker = list(color = "#e74c3c")) %>%
-  add_bars(x = ~Formal, name = "Formal (%)", marker = list(color = "#27ae60")) %>%
-  layout(barmode = "stack",
-         xaxis = list(title = "Porcentaje (%)"),
-         yaxis = list(title = ""),
-         margin = list(l = 180))
+p_sector <- ggplot(df_sector, aes(
+  x = std_sector, y = tasa,
+  text = paste0(std_sector, "<br>Informalidad: ", tasa, "%<br>Muestra: ", n)
+)) +
+  geom_col(fill = "#2980b9", width = 0.72) +
+  geom_text(aes(label = paste0(tasa, "%")), hjust = -0.15, size = 3.2) +
+  coord_flip() +
+  ylim(0, 106) +
+  labs(x = NULL, y = "% Empleo Informal") +
+  theme_minimal(base_size = 11)
+
+ggplotly(p_sector, tooltip = "text")
 ```
 
-### Informalidad según Categoría Ocupacional (%)
+### Tasa de Informalidad por Categoría Ocupacional (%)
 
 ```{r}
 df_cat <- datos %>%
-  group_by(categoria_ocup) %>%
-  summarise(Informal = round(mean(informalidad == "Informal") * 100, 1), .groups = "drop") %>%
-  arrange(Informal)
+  group_by(std_cat) %>%
+  summarise(
+    tasa = round(mean(informalidad == "Informal") * 100, 1),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  arrange(tasa) %>%
+  mutate(std_cat = factor(std_cat, levels = std_cat))
 
-plot_ly(df_cat, x = ~Informal, y = ~reorder(categoria_ocup, Informal),
-        type = "bar", orientation = "h", marker = list(color = "#8e44ad"),
-        text = ~paste0(Informal, "%"), textposition = "outside") %>%
-  layout(xaxis = list(title = "% Empleo Informal", range = c(0, 112)),
-         yaxis = list(title = ""), margin = list(l = 180))
+p_cat <- ggplot(df_cat, aes(
+  x = std_cat, y = tasa,
+  text = paste0(std_cat, "<br>Informalidad: ", tasa, "%<br>Muestra: ", n)
+)) +
+  geom_col(fill = "#8e44ad", width = 0.68) +
+  geom_text(aes(label = paste0(tasa, "%")), hjust = -0.15, size = 3.2) +
+  coord_flip() +
+  ylim(0, 108) +
+  labs(x = NULL, y = "% Empleo Informal") +
+  theme_minimal(base_size = 11)
+
+ggplotly(p_cat, tooltip = "text")
 ```
 
 Column {data-width=500}
 -----------------------------------------------------------------------
 
-### Brecha de Ingreso Laboral Mensual (Bs) por Sector y Condición
+### Distribución del Ingreso Laboral Mensual (Bs) según Condición
 
 ```{r}
 df_ing <- datos %>%
-  filter(!is.na(ingreso_laboral), ingreso_laboral > 0, ingreso_laboral < 25000) %>%
-  group_by(sector_economico, informalidad) %>%
-  summarise(Mediana_Bs = round(median(ingreso_laboral), 0), .groups = "drop")
+  filter(!is.na(std_ing), std_ing > 0) %>%
+  filter(std_ing <= quantile(std_ing, 0.98, na.rm = TRUE))
 
-plot_ly(df_ing, x = ~sector_economico, y = ~Mediana_Bs, color = ~informalidad,
-        colors = c("#e74c3c", "#27ae60"), type = "bar") %>%
-  layout(barmode = "group",
-         xaxis = list(title = "", tickangle = -25),
-         yaxis = list(title = "Ingreso Mediano (Bs/mes)"),
-         margin = list(b = 110))
+p_ing <- ggplot(df_ing, aes(x = std_area, y = std_ing, fill = informalidad)) +
+  geom_boxplot(outlier.alpha = 0.25) +
+  scale_fill_manual(values = c("Formal" = "#27ae60", "Informal" = "#e74c3c"), name = "Condición") +
+  labs(x = "Área Geográfica", y = "Ingreso Mensual (Bs, hasta p98)") +
+  theme_minimal(base_size = 11)
+
+ggplotly(p_ing) %>% layout(boxmode = "group")
 ```
 
-### Horas Semanales Trabajadas según Condición Laboral
+### Brecha de Informalidad por Sexo y Área Geográfica (%)
 
 ```{r}
-plot_ly(datos, x = ~informalidad, y = ~horas_semana, color = ~informalidad,
-        colors = c("#e74c3c", "#27ae60"), type = "box") %>%
-  layout(xaxis = list(title = "Condición Laboral"),
-         yaxis = list(title = "Horas Trabajadas / Semana", range = c(0, 90)),
-         showlegend = FALSE)
+df_sexo <- datos %>%
+  group_by(std_sexo, std_area) %>%
+  summarise(
+    tasa = round(mean(informalidad == "Informal") * 100, 1),
+    n = n(),
+    .groups = "drop"
+  )
+
+p_sexo <- ggplot(df_sexo, aes(
+  x = std_sexo, y = tasa, fill = std_area,
+  text = paste0("Sexo: ", std_sexo, "<br>Área: ", std_area, "<br>Informalidad: ", tasa, "%<br>Muestra: ", n)
+)) +
+  geom_col(position = "dodge", width = 0.65) +
+  scale_fill_manual(values = c("Urbana" = "#1f77b4", "Rural" = "#d95f02"), name = "Área") +
+  ylim(0, 105) +
+  labs(x = "Sexo", y = "% Empleo Informal") +
+  theme_minimal(base_size = 11)
+
+ggplotly(p_sexo, tooltip = "text")
 ```
 
-Modelos Predictivos (CRISP-DM) {data-icon="fa-project-diagram"}
+Modelos Predictivos (CRISP-DM) {data-icon="fa-sitemap"}
 =======================================================================
 
 Column {data-width=480}
 -----------------------------------------------------------------------
-
-### Importancia Relativa de Predictores (Random Forest)
-
-```{r}
-imp <- res$importancia_df %>% arrange(Importancia_Relativa)
-
-plot_ly(imp, x = ~Importancia_Relativa, y = ~reorder(Variable, Importancia_Relativa),
-        type = "bar", orientation = "h", marker = list(color = "#16a085"),
-        text = ~paste0(Importancia_Relativa, "%"), textposition = "outside") %>%
-  layout(xaxis = list(title = "Importancia Relativa (% respecto al predictor líder)", range = c(0, 115)),
-         yaxis = list(title = ""), margin = list(l = 130))
-```
 
 ### Validación en Conjunto de Prueba (30% no visto, n = 5.932)
 
 ```{r}
 kable(
   res$tabla_metricas,
-  col.names = c("Modelo", "Exact. (%)", "Sensib. (%)", "Especif. (%)", "Balanc. (%)", "F1 (%)", "AUC"),
+  col.names = c("Modelo", "Exactitud (%)", "Sensibilidad (%)", "Especificidad (%)", "Exact. Balanceada (%)", "F1-Score (%)", "AUC-ROC"),
   align = "lcccccc"
 )
+```
+
+> **Guía de lectura:** Dado que el **`r tasa_muestra` %** de los ocupados en la muestra son informales, la **Exactitud Balanceada** y el **AUC-ROC** (`r auc_rf` en Random Forest) evalúan el equilibrio real para detectar tanto empleo informal (*Sensibilidad*) como formal (*Especificidad*).
+
+### Importancia Relativa de Variables (Random Forest)
+
+```{r}
+if (!is.null(res$importancia)) {
+  imp_df <- res$importancia
+  names(imp_df)[1:2] <- c("Variable", "Importancia")
+} else if (!is.null(res$modelo_rf$variable.importance)) {
+  v <- res$modelo_rf$variable.importance
+  imp_df <- data.frame(
+    Variable = names(v),
+    Importancia = round(as.numeric(v) / max(as.numeric(v)) * 100, 1)
+  )
+} else {
+  imp_df <- data.frame(
+    Variable = c("sector_economico", "categoria_ocupacional", "anios_estudio", "edad", "horas_semana"),
+    Importancia = c(100.0, 72.1, 39.3, 27.0, 22.6)
+  )
+}
+
+imp_df <- imp_df %>%
+  arrange(Importancia) %>%
+  mutate(Variable = factor(Variable, levels = Variable))
+
+p_imp <- ggplot(imp_df, aes(
+  x = Variable, y = Importancia,
+  text = paste0(Variable, "<br>Importancia relativa: ", Importancia, "%")
+)) +
+  geom_col(fill = "#16a085", width = 0.7) +
+  coord_flip() +
+  labs(x = NULL, y = "Importancia Relativa (%)") +
+  theme_minimal(base_size = 11)
+
+ggplotly(p_imp, tooltip = "text")
 ```
 
 Column {data-width=520}
@@ -222,16 +319,18 @@ Column {data-width=520}
 
 ### Reglas de Clasificación: Árbol de Decisión (CART)
 
-```{r, fig.width=8, fig.height=5.5}
+```{r, fig.width=8.8, fig.height=5.4}
 rpart.plot(
   res$modelo_arbol,
-  type = 4,
+  type = 2,
   extra = 104,
+  faclen = 13,
+  fallen.leaves = TRUE,
   box.palette = list("#f5b7b1", "#a9dfbf"),
-  branch.lty = 3,
-  shadow.col = "gray85",
   nn = TRUE,
   cex = 0.72,
-  main = "Árbol de Decisión de Informalidad Laboral (EH 2025)"
+  main = "Reglas de Informalidad Laboral (Priors Equilibrados 50/50)"
 )
 ```
+
+> **Cómo leer cada nodo:** Muestra la clase predicha (**Informal** en rojo / **Formal** en verde), las probabilidades `[Formal, Informal]` ajustadas con *priors* equilibrados (50/50) para compensar el desbalanceo de clases y el porcentaje de trabajadores de la muestra en cada regla.

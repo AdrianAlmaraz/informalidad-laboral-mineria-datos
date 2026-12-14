@@ -1,7 +1,9 @@
 ---
-title: "Determinantes de la Informalidad Laboral en Bolivia: Un Enfoque de Minería de Datos con la Encuesta de Hogares 2025"
+title: "Factores Asociados a la Informalidad Laboral en Bolivia: Un Análisis Predictivo mediante Minería de Datos con la Encuesta de Hogares 2025"
 author: "Adrián Almaraz — Minería de Datos 1"
-date: "2026"
+lang: es
+date: "2026-12-13"
+date-format: "D [de] MMMM [de] YYYY"
 format:
   html:
     theme: cosmo
@@ -12,9 +14,9 @@ bibliography: referencias.bib
 ---
 
 <style>
-body { font-size: 10pt; line-height: 1.35; text-align: justify; }
-h1 { font-size: 12.5pt; border-bottom: 1px solid #ccc; padding-bottom: 2px; margin-top: 14px; }
-table { font-size: 9pt; }
+body { font-size: 9.6pt; line-height: 1.32; text-align: justify; }
+h1 { font-size: 11.8pt; border-bottom: 1px solid #ccc; padding-bottom: 2px; margin-top: 11px; }
+table { font-size: 8.6pt; }
 </style>
 
 ```{r setup, include=FALSE}
@@ -25,19 +27,28 @@ library(rpart.plot)
 
 datos <- readRDS("../data/clean/eh2025_ocupados.rds")
 res   <- readRDS("../data/clean/resultados_modelos.rds")
+
+n_total       <- format(nrow(datos), big.mark = ".", decimal.mark = ",")
+n_formal      <- format(sum(datos$informalidad == "Formal"), big.mark = ".", decimal.mark = ",")
+n_informal    <- format(sum(datos$informalidad == "Informal"), big.mark = ".", decimal.mark = ",")
+pct_formal    <- round(mean(datos$informalidad == "Formal") * 100, 2)
+pct_informal  <- round(mean(datos$informalidad == "Informal") * 100, 2)
+pct_pond      <- round(weighted.mean(datos$informalidad == "Informal", w = datos$factor_expansion, na.rm = TRUE) * 100, 1)
+na_ingreso    <- format(sum(is.na(datos$ingreso_laboral)), big.mark = ".", decimal.mark = ",")
+pct_na_ing    <- round(mean(is.na(datos$ingreso_laboral)) * 100, 1)
 ```
 
 # Introducción y Objetivo
 
-La informalidad laboral constituye uno de los principales desafíos estructurales del mercado de trabajo en Bolivia, al restringir el acceso de los trabajadores a la seguridad social de largo plazo, la estabilidad contractual y niveles adecuados de productividad [@ilo2018]. De acuerdo con los registros de la Encuesta de Hogares 2025 del Instituto Nacional de Estadística [@ine2025], más de ocho de cada diez personas ocupadas desarrollan sus actividades sin cobertura previsional vigente.
+La informalidad laboral constituye uno de los principales desafíos estructurales del mercado de trabajo en Bolivia, al restringir el acceso de los trabajadores a la seguridad social de largo plazo, la estabilidad contractual y niveles adecuados de productividad [@ilo2018]. En los registros de la Encuesta de Hogares 2025 del Instituto Nacional de Estadística [@ine2025], el **`r pct_informal` %** de los trabajadores de la muestra analizada (equivalente al **`r pct_pond` %** al aplicar los factores de expansión muestral) desarrolla actividades sin cobertura previsional vigente.
 
-**Objetivo general:** Identificar y modelar los principales determinantes sociodemográficos, educativos y estructurales de la informalidad laboral en Bolivia mediante técnicas de clasificación supervisada aplicadas a la Encuesta de Hogares 2025, desplegando los hallazgos en un tablero interactivo reproducible bajo la metodología CRISP-DM.
+**Objetivo general:** Identificar y modelar los principales factores sociodemográficos, educativos y estructurales asociados a la informalidad laboral en Bolivia mediante algoritmos de clasificación supervisada aplicados a la Encuesta de Hogares 2025, desplegando los hallazgos en un tablero interactivo reproducible bajo la metodología CRISP-DM.
 
 # Descripción del Dataset
 
-Se empleó el módulo de Personas de la **Encuesta de Hogares 2025 (EH 2025)** publicada por el INE de Bolivia [@ine2025], compuesta originalmente por 39.485 registros y 276 variables. Tras filtrar a la población ocupada (`condact == 1`), el universo analítico quedó conformado por **$n = 19.769$ trabajadores ocupados**.
+Se empleó el módulo de Personas de la **Encuesta de Hogares 2025 (EH 2025)** del INE de Bolivia [@ine2025], compuesta originalmente por 39.485 registros y 276 variables. Tras filtrar a la población ocupada (`condact == 1`), la muestra analítica quedó conformada por **$n = `r n_total`$ trabajadores ocupados**.
 
-Siguiendo el criterio institucional de protección social recomendado por la Organización Internacional del Trabajo [@ilo2018], la variable objetivo (`informalidad`) clasifica como **Formal** (16,16 %, $n = 3.195$) a quienes se encuentran afiliados y aportan actualmente a la Gestora Pública de Seguridad Social (`s04f_36 == 1`), y como **Informal** (83,84 %, $n = 16.574$) a quienes carecen de dicha cobertura.
+Siguiendo el enfoque institucional de empleo informal basado en cobertura de seguridad social [@ilo2013; @ilo2018], la variable objetivo (`informalidad`) clasifica como **Formal** (**`r pct_formal` %**, $n = `r n_formal`$) a quienes declaran afiliación y aporte activo a la Gestora Pública de Seguridad Social (`!is.na(s04f_36) & s04f_36 == 1`), y como **Informal** (**`r pct_informal` %**, $n = `r n_informal`$) a quienes no registran dicho aporte.
 
 ```{r tabla_desc}
 resumen_vars <- data.frame(
@@ -50,28 +61,30 @@ resumen_vars <- data.frame(
     "Ingreso laboral mensual (Bs), Factor de expansión muestral"
   ),
   Tratamiento = c(
-    "Recodificación a factores etiquetados; 0% valores perdidos.",
-    "Imputación por moda en estado civil (191 NA, 0,97% de la muestra).",
-    "Agrupación estandarizada; 0% valores perdidos tras limpieza.",
-    "Agregación en 7 ramas económicas y 5 grupos ocupacionales; 0% NA.",
-    "Conservadas para análisis descriptivo sin ingresar como predictores."
+    "Recodificación a factores etiquetados; sin valores perdidos.",
+    "Imputación de 191 NA (0,97%) en estado civil; agrupación en 4 tramos etarios.",
+    "Reasignación de NA/otros a Secundaria e imputación por mediana en años de estudio.",
+    "Agregación en 7 ramas económicas y 5 grupos ocupacionales; imputación por mediana en horas.",
+    paste0("Conservadas solo para análisis descriptivo (", na_ingreso, " NA [", pct_na_ing, "%] en ingreso).")
   )
 )
-kable(resumen_vars, caption = "Tabla 1. Resumen de variables procesadas de la Encuesta de Hogares 2025.")
+kable(resumen_vars, caption = "Tabla 1. Resumen de variables procesadas de la Encuesta de Hogares 2025 (muestra n = 19.769).")
 ```
 
 # Metodología (Flujo de Trabajo CRISP-DM)
 
-El proyecto se estructuró siguiendo las seis fases del estándar **CRISP-DM** (*Cross-Industry Standard Process for Data Mining*) [@chapman2000]:
+El proyecto se estructuró siguiendo secuencialmente las seis fases del estándar **CRISP-DM** [@chapman2000]:
 
-1. **Comprensión del negocio y de los datos:** Revisión del cuestionario oficial de la EH 2025 para evitar fuga de datos (*data leakage*), excluyendo variables directamente ligadas al registro administrativo del puesto para predecir la informalidad a partir de rasgos estructurales y socioeconómicos.
-2. **Preparación de los datos (`scripts/01_limpieza.R`):** Filtrado de la población ocupada, tratamiento de códigos especiales (`9999`), imputación controlada de valores perdidos (< 1 %) y almacenamiento en formato binario reproducible (`eh2025_ocupados.rds`).
-3. **Modelado (`scripts/02_modelado.R`):** Partición estratificada reproducible (`set.seed(2025)`) en **70 % entrenamiento** ($n = 13.837$) y **30 % prueba** ($n = 5.932$). Se entrenaron dos algoritmos complementarios: un **Árbol de Decisión CART** con probabilidades a priori equilibradas (`50 % / 50 %`) para compensar el desbalanceo de clases [@breiman1984], y un ensamble **Random Forest** de 300 árboles con estimación probabilística e importancia por impureza de Gini [@breiman2001].
-4. **Evaluación y despliegue (`dashboard.Rmd`):** Validación sobre el conjunto de prueba no visto mediante exactitud balanceada, sensibilidad, especificidad, F1-Score y área bajo la curva ROC (AUC-ROC), publicando los resultados en GitHub Pages (`docs/index.html`).
+1. **Comprensión del negocio:** Formulación del problema como una clasificación binaria orientada a identificar perfiles laborales sin cobertura previsional para apoyar políticas de formalización.
+2. **Comprensión de los datos:** Exploración del cuestionario de la EH 2025, verificación del desbalanceo de clases (`r pct_informal` % informal vs. `r pct_formal` % formal) y exclusión de variables administrativas del puesto para evitar fuga de datos (*data leakage*).
+3. **Preparación de los datos (`scripts/01_limpieza.R`):** Filtrado de población ocupada, recodificación de factores e imputación controlada de valores perdidos, exportando `data/clean/eh2025_ocupados.rds`.
+4. **Modelado (`scripts/02_modelado.R`):** Partición estratificada reproducible (`set.seed(2025)`) en **70 % entrenamiento** ($n = 13.837$) y **30 % prueba** ($n = 5.932$). Se entrenaron un **Árbol de Decisión CART** (`rpart`) con probabilidades *a priori* equilibradas (`50 % / 50 %`) para compensar el desbalanceo [@breiman1984; @therneau2023], y un **Random Forest** de 300 árboles (`ranger`) con umbral de clasificación ajustado a la prevalencia del entrenamiento ($p \ge 0,8384$) para equilibrar sensibilidad y especificidad [@breiman2001; @wright2017].
+5. **Evaluación:** Contraste sobre el 30 % de prueba frente al clasificador ingenuo de clase mayoritaria (`r pct_informal` % de exactitud base) mediante exactitud, sensibilidad, especificidad, exactitud balanceada, F1-Score y área bajo la curva ROC (`pROC`) [@robin2011].
+6. **Despliegue (`dashboard.Rmd`):** Implementación de un tablero interactivo de tres pestañas en `flexdashboard` y `plotly`, publicado en GitHub Pages (`docs/index.html`).
 
 # Resultados y Análisis
 
-Los resultados sobre el 30 % de datos de prueba demuestran una alta capacidad discriminante de ambos modelos (Tabla 2). **Random Forest** alcanza un **AUC-ROC de 0,9692** y una exactitud balanceada de **91,46 %**, destacando por su especificidad (94,58 % para identificar empleo formal), mientras que el **Árbol CART** logra una exactitud global de **90,90 %** y un **F1-Score de 94,39 %** con reglas directamente interpretables.
+Ambos modelos superan holgadamente la exactitud base del **`r pct_informal` %** y muestran fortalezas complementarias en el conjunto de prueba (Tabla 2): el **Árbol CART** alcanza mayor exactitud global (**90,90 %**) y **F1-Score (94,39 %)** con reglas directamente interpretables, mientras **Random Forest** logra mayor capacidad discriminante (**AUC-ROC = 0,9692**), exactitud balanceada (**91,46 %**) y especificidad (**94,58 %** para detectar empleo formal).
 
 ```{r tabla_mod}
 kable(
@@ -82,24 +95,25 @@ kable(
 )
 ```
 
-El análisis de importancia de variables del Random Forest evidencia que la informalidad en Bolivia responde principalmente a factores estructurales del empleo antes que a atributos demográficos individuales: el **sector económico (100,0 %)** y la **categoría ocupacional (72,1 %)** lideran el poder predictivo, seguidos por los **años de estudio (39,3 %)**, la **edad (27,0 %)** y las **horas semanales trabajadas (22,6 %)**.
+En el Random Forest, la importancia relativa por impureza de Gini —interpretada como contribución predictiva y no causal, considerando su sensibilidad a variables multicategóricas— sitúa al **sector económico (100,0 %)** y la **categoría ocupacional (72,1 %)** como principales predictores (reflejando también el marco legal de afiliación obligatoria en el sector público), seguidos por **años de estudio (39,3 %)**, **edad (27,0 %)** y **horas semanales (22,6 %)**.
 
-```{r fig_arbol, fig.height=3.4, fig.width=8, fig.cap="Figura 1. Reglas de clasificación del Árbol de Decisión (CART) sobre la EH 2025."}
-par(mar = c(1, 1, 2, 1))
+```{r fig_arbol, fig.height=3.4, fig.width=8.2, fig.cap="Figura 1. Árbol de Decisión CART (probabilidades de nodo ajustadas por priors equilibrados 50/50 sobre la muestra EH 2025)."}
+par(mar = c(0.5, 0.5, 1.8, 0.5))
 rpart.plot(
   res$modelo_arbol,
-  type = 4,
+  type = 2,
   extra = 104,
+  faclen = 12,
+  fallen.leaves = TRUE,
   box.palette = list("#f5b7b1", "#a9dfbf"),
-  branch.lty = 3,
   nn = TRUE,
-  cex = 0.68,
-  main = "Árbol de Decisión de Informalidad Laboral (EH 2025)"
+  cex = 0.62,
+  main = "Reglas de Clasificación de Informalidad Laboral (EH 2025)"
 )
 ```
 
-**Análisis crítico y hallazgos clave:** Como ilustra la Figura 1, el primer nodo divide tajantemente el mercado laboral boliviano: quienes trabajan por cuenta propia, en unidades familiares sin remuneración o en el hogar presentan una probabilidad ajustada de informalidad del **93,5 %**. Entre los asalariados, el sector público, educación y salud garantiza un **97,7 % de formalidad**, mientras que los asalariados de agricultura, comercio, construcción y transporte en ocupaciones operativas o de ventas exhiben **71,9 % de informalidad**. Asimismo, en industria y servicios, las jornadas parciales (< 39,5 horas/semana) elevan la informalidad al **75,2 %**. En consecuencia, las políticas de formalización deben focalizarse en microempresas comerciales/agrícolas y en incentivos de transición para trabajadores por cuenta propia con menor escolaridad.
+**Análisis crítico y limitaciones:** En la muestra analizada, los trabajadores por cuenta propia, familiares sin remuneración y del hogar presentan una probabilidad ajustada de informalidad del **93,5 %** (Figura 1). Entre los asalariados, quienes laboran en administración pública, educación y salud registran una formalidad del **97,7 %**, mientras que los asalariados de agricultura, comercio, construcción y transporte en ocupaciones operativas o de ventas presentan **71,9 %** de informalidad, y las jornadas inferiores a 39,5 horas semanales en industria y servicios se asocian con **75,2 %** de informalidad. Como limitaciones metodológicas: (i) los datos son transversales y expresan asociaciones predictivas dentro de la muestra no ponderada, no causalidad ni estimaciones poblacionales expandidas; (ii) la informalidad se acota operacionalmente al aporte previsional (`s04f_36`); y (iii) se empleó una partición única 70/30 sin validación cruzada de hiperparámetros.
 
-**Declaración de transparencia:** En cumplimiento de las normas del curso, se declara el uso de herramientas de IA generativa (Gemini) exclusivamente como asistencia técnica para la depuración de código en R, estructuración de plantillas y revisión de estilo; la definición del problema, procesamiento de datos oficiales, ejecución y validación empírica fueron realizados por el autor.
+**Declaración de transparencia (uso de IA):** En cumplimiento de las normas del curso, se declara el uso de herramientas de IA generativa (Gemini y Claude) como asistencia técnica para la depuración de código en R, estructuración de plantillas Quarto/R Markdown y revisión metodológica; la definición del problema, procesamiento de microdatos, ejecución y validación fueron realizados por el autor.
 
 # Referencias
